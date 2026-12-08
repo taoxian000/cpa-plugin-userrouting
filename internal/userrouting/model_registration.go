@@ -1,14 +1,80 @@
 package userrouting
 
 import (
+	"cmp"
 	"context"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/router-for-me/CLIProxyAPI/v7/sdk/pluginapi"
 )
 
 const modelRegistrationProvider = PluginIdentifier
+
+type catalogModelMetadata struct {
+	ID                  string   `json:"id"`
+	Object              string   `json:"object"`
+	OwnedBy             string   `json:"owned_by"`
+	Type                string   `json:"type"`
+	Created             int64    `json:"created"`
+	CreatedAt           string   `json:"created_at"`
+	DisplayName         string   `json:"display_name"`
+	Version             string   `json:"version"`
+	Description         string   `json:"description"`
+	ContextLength       int64    `json:"context_length"`
+	MaxCompletionTokens int64    `json:"max_completion_tokens"`
+	SupportedParameters []string `json:"supported_parameters"`
+	MaxInputTokens      int64    `json:"max_input_tokens"`
+	MaxTokens           int64    `json:"max_tokens"`
+}
+
+func (c *modelCatalog) registrationMetadata(ctx context.Context, key string, claude bool) map[string]catalogModelMetadata {
+	var payload struct {
+		Data []catalogModelMetadata `json:"data"`
+	}
+	if err := c.fetchCatalog(ctx, key, claude, &payload); err != nil {
+		return nil
+	}
+	models := make(map[string]catalogModelMetadata, len(payload.Data))
+	for _, model := range payload.Data {
+		if id := catalogModelID(model.ID, claude); id != "" {
+			models[id] = model
+		}
+	}
+	return models
+}
+
+func (model catalogModelMetadata) alias(base string, claude catalogModelMetadata) pluginapi.ModelInfo {
+	name := model.DisplayName
+	if name == "" {
+		name = claude.DisplayName
+		// CPA uses the model ID as the Claude display name when no label exists.
+		if name == claude.ID || name == catalogModelID(claude.ID, true) {
+			name = base
+		}
+	}
+	created := model.Created
+	if created == 0 {
+		if timestamp, err := time.Parse(time.RFC3339, claude.CreatedAt); err == nil {
+			created = timestamp.Unix()
+		}
+	}
+	return pluginapi.ModelInfo{
+		ID:                  base,
+		Object:              cmp.Or(model.Object, claude.Object, "model"),
+		OwnedBy:             cmp.Or(model.OwnedBy, claude.OwnedBy, modelRegistrationProvider),
+		Type:                model.Type,
+		Name:                base,
+		DisplayName:         cmp.Or(name, base),
+		Created:             created,
+		Version:             model.Version,
+		Description:         model.Description,
+		ContextLength:       cmp.Or(model.ContextLength, claude.MaxInputTokens),
+		MaxCompletionTokens: cmp.Or(model.MaxCompletionTokens, claude.MaxTokens),
+		SupportedParameters: model.SupportedParameters,
+	}
+}
 
 // RegisterModels contributes additive, unprefixed aliases to CPA's model
 // registry. The original prefixed models remain available in CPA.
@@ -43,11 +109,11 @@ func (r *Runtime) RegisterModels(ctx context.Context) (pluginapi.ModelRegistrati
 
 	models := make(map[string]pluginapi.ModelInfo)
 	for _, key := range keys {
-		for _, readCatalog := range []func(context.Context, string) (map[string]struct{}, error){r.catalog.Models, r.catalog.ClaudeModels} {
-			catalog, err := readCatalog(ctx, key)
-			if err != nil {
-				continue
-			}
+		openAI := r.catalog.registrationMetadata(ctx, key, false)
+		claude := r.catalog.registrationMetadata(ctx, key, true)
+		// Preserve catalog and ID precedence. The Claude view may fill gaps only
+		// for the same prefixed model, since different routes can have different limits.
+		for _, catalog := range []map[string]catalogModelMetadata{openAI, claude} {
 			modelIDs := make([]string, 0, len(catalog))
 			for modelID := range catalog {
 				modelIDs = append(modelIDs, modelID)
@@ -61,13 +127,7 @@ func (r *Runtime) RegisterModels(ctx context.Context) (pluginapi.ModelRegistrati
 				if _, exists := models[base]; exists {
 					continue
 				}
-				models[base] = pluginapi.ModelInfo{
-					ID:          base,
-					Object:      "model",
-					OwnedBy:     modelRegistrationProvider,
-					Name:        base,
-					DisplayName: base,
-				}
+				models[base] = openAI[modelID].alias(base, claude[modelID])
 			}
 		}
 	}

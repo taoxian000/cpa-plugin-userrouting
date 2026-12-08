@@ -363,7 +363,7 @@ Codex quota data comes from ChatGPT's internal endpoints `/backend-api/wham/usag
 | `prefix_map` | `{"default":""}` | Mapping from API keys to prefixes; `default` is the fallback |
 | `strict_key_validation` | `true` | Refuse to load if `prefix_map` contains a key CPA does not know |
 | `cpa_config_path` | Auto | Path to CPA's config file. Tries CPA's `-config` argument, then the `CPA_CONFIG_PATH` environment variable, then `./config.yaml` |
-| `register_deduplicated_models` | `false` | Also register model names with the prefix removed |
+| `register_deduplicated_models` | `false` | Also register unprefixed model aliases and inherit the display name, context length, and other metadata available in CPA's model list and supported by its plugin registration API |
 | `hide_prefixed_models` | `false` | Hide prefixed entries from model lists; requires the option above |
 | `include_default_prefix` | `true` | Also strip a non-empty `default` prefix |
 | `quota_fallback.enabled` | `false` | Switch groups when quota runs out |

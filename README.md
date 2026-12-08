@@ -363,7 +363,7 @@ Codex 的额度数据来自 ChatGPT 后台接口 `/backend-api/wham/usage`、`/b
 | `prefix_map` | `{"default":""}` | API Key 到前缀的映射；`default` 是兜底前缀 |
 | `strict_key_validation` | `true` | `prefix_map` 中出现 CPA 不认识的 Key 时拒绝加载配置 |
 | `cpa_config_path` | 自动 | CPA 配置文件路径。依次尝试 CPA 的 `-config` 参数、环境变量 `CPA_CONFIG_PATH`、`./config.yaml` |
-| `register_deduplicated_models` | `false` | 额外注册去掉前缀后的模型名 |
+| `register_deduplicated_models` | `false` | 额外注册去掉前缀后的模型名，并继承 CPA 模型列表提供且插件注册接口支持的显示名称、上下文长度等信息 |
 | `hide_prefixed_models` | `false` | 在模型列表中隐藏带前缀的条目，需要上一项开启 |
 | `include_default_prefix` | `true` | 非空的 `default` 前缀是否也参与去前缀 |
 | `quota_fallback.enabled` | `false` | 是否开启额度用完自动换组 |

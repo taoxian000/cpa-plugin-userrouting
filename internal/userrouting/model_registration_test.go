@@ -5,10 +5,43 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"testing"
 
 	"github.com/router-for-me/CLIProxyAPI/v7/sdk/pluginapi"
 )
+
+func TestRegisterModelsPreservesSourceMetadata(t *testing.T) {
+	runtime := modelRegistrationRuntime(t, nil)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		body := `{"data":[]}`
+		switch req.Header.Get("Authorization") {
+		case "Bearer key-a":
+			if req.Header.Get("Anthropic-Version") == "" {
+				body = `{"data":[{"id":"a/gpt-6-sol","owned_by":"openai","type":"codex","created":1700000000,"display_name":"GPT-6 Sol","version":"6","description":"Source description","context_length":272000,"supported_parameters":["reasoning_effort"]}]}`
+			} else {
+				body = `{"data":[{"id":"claude-fable-5-dd-los-6-tpg/a","display_name":"Claude view of Sol","max_input_tokens":200000,"max_tokens":32000},{"id":"a/claude-sonnet","display_name":"Claude Sonnet","created_at":"2023-11-14T22:13:20Z","max_input_tokens":180000,"max_tokens":16000}]}`
+			}
+		case "Bearer key-b":
+			body = `{"data":[{"id":"b/gpt-6-sol","display_name":"Other account","context_length":128000}]}`
+		}
+		_, _ = w.Write([]byte(body))
+	}))
+	t.Cleanup(server.Close)
+	runtime.catalog.url = server.URL
+
+	response, err := runtime.RegisterModels(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []pluginapi.ModelInfo{
+		{ID: "claude-sonnet", Name: "claude-sonnet", Object: "model", OwnedBy: modelRegistrationProvider, DisplayName: "Claude Sonnet", Created: 1700000000, ContextLength: 180000, MaxCompletionTokens: 16000},
+		{ID: "gpt-6-sol", Name: "gpt-6-sol", Object: "model", OwnedBy: "openai", Type: "codex", DisplayName: "GPT-6 Sol", Created: 1700000000, Version: "6", Description: "Source description", ContextLength: 272000, MaxCompletionTokens: 32000, SupportedParameters: []string{"reasoning_effort"}},
+	}
+	if !reflect.DeepEqual(response.Models, want) {
+		t.Fatalf("registered models = %#v, want %#v", response.Models, want)
+	}
+}
 
 func TestRegisterModelsDeduplicatesAndIncludesDefaultPrefix(t *testing.T) {
 	runtime := modelRegistrationRuntime(t, map[string]struct {

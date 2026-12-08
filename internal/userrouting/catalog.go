@@ -91,15 +91,6 @@ func (c *modelCatalog) Models(ctx context.Context, apiKey string) (map[string]st
 	return c.fetch(ctx, apiKey, false)
 }
 
-// ClaudeModels reads CPA's Anthropic-format catalog. It can contain models
-// absent from the OpenAI-format catalog, and CPA may cloak their IDs.
-func (c *modelCatalog) ClaudeModels(ctx context.Context, apiKey string) (map[string]struct{}, error) {
-	if c == nil {
-		return nil, fmt.Errorf("model catalog is unavailable")
-	}
-	return c.fetch(ctx, apiKey, true)
-}
-
 func (c *modelCatalog) snapshot(ctx context.Context, apiKey string) (map[string]struct{}, error) {
 	c.mu.Lock()
 	if snapshot, exists := c.snapshots[apiKey]; exists && len(snapshot.models) > 0 && c.ttl > 0 && time.Now().Before(snapshot.expiresAt) {
@@ -156,11 +147,37 @@ func (c *modelCatalog) close() {
 }
 
 func (c *modelCatalog) fetch(ctx context.Context, apiKey string, claude bool) (map[string]struct{}, error) {
+	var payload struct {
+		Data []struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	if err := c.fetchCatalog(ctx, apiKey, claude, &payload); err != nil {
+		return nil, err
+	}
+	models := make(map[string]struct{}, len(payload.Data))
+	for _, item := range payload.Data {
+		if id := catalogModelID(item.ID, claude); id != "" {
+			models[id] = struct{}{}
+		}
+	}
+	return models, nil
+}
+
+func catalogModelID(id string, claude bool) string {
+	id = strings.TrimSpace(id)
+	if claude {
+		return decodeClaudeCatalogModelID(id)
+	}
+	return id
+}
+
+func (c *modelCatalog) fetchCatalog(ctx context.Context, apiKey string, claude bool, payload any) error {
 	lookupCtx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(lookupCtx, http.MethodGet, c.url, nil)
 	if err != nil {
-		return nil, fmt.Errorf("create CPA model lookup request: %w", err)
+		return fmt.Errorf("create CPA model lookup request: %w", err)
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Authorization", "Bearer "+apiKey)
@@ -170,32 +187,17 @@ func (c *modelCatalog) fetch(ctx context.Context, apiKey string, claude bool) (m
 	req.Header.Set(c.internalBypassHeader, c.internalBypassToken)
 	resp, err := c.client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("query CPA model catalog: %w", err)
+		return fmt.Errorf("query CPA model catalog: %w", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		message, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return nil, fmt.Errorf("query CPA model catalog: status %d: %s", resp.StatusCode, strings.TrimSpace(string(message)))
+		return fmt.Errorf("query CPA model catalog: status %d: %s", resp.StatusCode, strings.TrimSpace(string(message)))
 	}
-	var payload struct {
-		Data []struct {
-			ID string `json:"id"`
-		} `json:"data"`
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 16<<20)).Decode(payload); err != nil {
+		return fmt.Errorf("decode CPA model catalog: %w", err)
 	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 16<<20)).Decode(&payload); err != nil {
-		return nil, fmt.Errorf("decode CPA model catalog: %w", err)
-	}
-	models := make(map[string]struct{}, len(payload.Data))
-	for _, item := range payload.Data {
-		id := strings.TrimSpace(item.ID)
-		if claude {
-			id = decodeClaudeCatalogModelID(id)
-		}
-		if id != "" {
-			models[id] = struct{}{}
-		}
-	}
-	return models, nil
+	return nil
 }
 
 func modelLookupName(model string) string {
